@@ -1,0 +1,453 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "logicAppName": {
+      "type": "string",
+      "defaultValue": "la-service-health-handler-AIAgent",
+      "metadata": {
+        "description": "Name of the Consumption Logic App."
+      }
+    },
+    "actionGroupName": {
+      "type": "string",
+      "defaultValue": "ag-service-health",
+      "metadata": {
+        "description": "Name of the Action Group."
+      }
+    },
+    "actionGroupShortName": {
+      "type": "string",
+      "defaultValue": "svchealth",
+      "maxLength": 12,
+      "metadata": {
+        "description": "Short display name for the Action Group (max 12 characters)."
+      }
+    },
+    "alertName": {
+      "type": "string",
+      "defaultValue": "alert-service-health",
+      "metadata": {
+        "description": "Name of the Service Health Activity Log Alert."
+      }
+    },
+    "alertDescription": {
+      "type": "string",
+      "defaultValue": "Fires on any Azure Service Health event in this subscription.",
+      "metadata": {
+        "description": "Description for the Service Health Alert."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Azure region for the Logic App. Action Group and Alert are always global."
+      }
+    },
+    "office365ConnectionName": {
+      "type": "string",
+      "defaultValue": "office365-1",
+      "metadata": {
+        "description": "Name of the Office 365 API connection resource."
+      }
+    },
+    "azureBlobConnectionName": {
+      "type": "string",
+      "defaultValue": "azureblob",
+      "metadata": {
+        "description": "Name of the Azure Blob Storage API connection resource."
+      }
+    },
+    "azureBlobStorageAccountName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Azure Storage account used by the Blob connection."
+      }
+    },
+    "azureBlobStorageAccountKey": {
+      "type": "securestring",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Access key for the Azure Storage account. Leave empty to authorize the connection manually after deployment."
+      }
+    },
+    "serviceOwnersBlobPath": {
+      "type": "string",
+      "defaultValue": "/demo/ServicesOwners.csv",
+      "metadata": {
+        "description": "Relative path of the service owners CSV file in the storage account, e.g. /containername/folder1/ServiceOwners.csv"
+      }
+    }
+  },
+  "variables": {
+    "triggerName": "When_an_HTTP_request_is_received",
+    "triggerResourceId": "[resourceId('Microsoft.Logic/workflows/triggers', parameters('logicAppName'), variables('triggerName'))]",
+    "office365ConnectionId": "[resourceId('Microsoft.Web/connections', parameters('office365ConnectionName'))]",
+    "azureBlobConnectionId": "[resourceId('Microsoft.Web/connections', parameters('azureBlobConnectionName'))]",
+    "serviceOwnersBlobFileId": "[base64(uriComponent(parameters('serviceOwnersBlobPath')))]"
+  },
+  "resources": [
+    {
+      "comments": "Office 365 API connection used by the Logic App to send emails.",
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[parameters('office365ConnectionName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "[parameters('office365ConnectionName')]",
+        "api": {
+          "id": "[concat(subscription().id, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/office365')]"
+        }
+      }
+    },
+    {
+      "comments": "Azure Blob Storage API connection used by the Logic App to read the service owners CSV.",
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[parameters('azureBlobConnectionName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "[parameters('azureBlobConnectionName')]",
+        "parameterValues": {
+          "accountName": "[parameters('azureBlobStorageAccountName')]",
+          "accessKey": "[parameters('azureBlobStorageAccountKey')]"
+        },
+        "api": {
+          "id": "[concat(subscription().id, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/azureblob')]"
+        }
+      }
+    },
+    {
+      "comments": "Consumption Logic App with an HTTP Request trigger and a 200 Response action.",
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('logicAppName')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/connections', parameters('office365ConnectionName'))]",
+        "[resourceId('Microsoft.Web/connections', parameters('azureBlobConnectionName'))]"
+      ],
+      "properties": {
+        "state": "Enabled",
+        "definition": {
+          "metadata": {
+            "agentType": "autonomous"
+          },
+          "$schema": "http://json-schema.org/draft-04/schema/2016-06-01",
+          "triggers": {
+            "When_an_HTTP_request_is_received": {
+              "type": "Request",
+              "kind": "Http"
+            }
+          },
+          "actions": {
+            "Service_Alert_Routing_Agent": {
+              "runAfter": {},
+              "limit": {
+                "count": 100
+              },
+              "tools": {
+                "Trigger_input_Read_tool": {
+                  "description": "Use it to read the inputs.",
+                  "actions": {
+                    "Trigger_Inputs": {
+                      "type": "Compose",
+                      "inputs": "@triggerBody()"
+                    }
+                  }
+                },
+                "Send_email_tool": {
+                  "description": "Use it to send email",
+                  "agentParameterSchema": {
+                    "type": "object",
+                    "properties": {
+                      "ToAddress": {
+                        "type": "string",
+                        "description": "Reciepients Email address"
+                      },
+                      "Services name": {
+                        "type": "string",
+                        "description": "@{triggerBody()?['data']?['alertContext']?['properties']?['impactedServicesTableRows']}"
+                      },
+                      "AlertRule": {
+                        "type": "string",
+                        "description": "@{triggerBody()?['data']?['essentials']?['alertRule']}"
+                      },
+                      "Title": {
+                        "type": "string",
+                        "description": "@{triggerBody()?['data']?['alertContext']?['properties']?['title']}"
+                      },
+                      "Communication": {
+                        "type": "string",
+                        "description": "@{triggerBody()?['data']?['alertContext']?['properties']?['communication']}"
+                      },
+                      "TrackingID": {
+                        "type": "string",
+                        "description": "@{triggerBody()?['data']?['alertContext']?['properties']?['trackingId']}"
+                      },
+                      "IncidentType": {
+                        "type": "string",
+                        "description": "@{triggerBody()?['data']?['alertContext']?['properties']?['incidentType']}"
+                      },
+                      "status": {
+                        "type": "string",
+                        "description": "@{triggerBody()?['data']?['alertContext']?['status']}"
+                      },
+                      "Subscription": {
+                        "type": "string",
+                        "description": "Impacted scope ID of the alert from the inputs"
+                      }
+                    },
+                    "required": [
+                      "ToAddress",
+                      "Services name",
+                      "AlertRule",
+                      "Title",
+                      "Communication",
+                      "TrackingID",
+                      "IncidentType",
+                      "status",
+                      "Subscription"
+                    ]
+                  },
+                  "actions": {
+                    "Email_Template": {
+                      "type": "Compose",
+                      "inputs": "<!DOCTYPE html>\n<html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\">\n\n<head><!-- utf-8 works for most cases -->\n    <meta http-equiv=\"Content-Type\" content=\"text/html; charset=Windows-1252\">\n    <meta name=\"viewport\" content=\"width=device-width\"><!-- Forcing initial-scale shouldn't be necessary -->\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><!-- Use the latest (edge) version of IE rendering engine -->\n    <title></title><!-- The title tag shows in email notifications, like Android 4.4. -->\n    <style media=\"screen\" type=\"text/css\">\n        html,\n        body {\n            margin: 0 auto !important;\n            padding: 0 !important;\n            height: 100% !important;\n            width: 100% !important;\n        }\n        * {\n            -ms-text-size-adjust: 100%;\n            -webkit-text-size-adjust: 100%;\n        }\n        div[style*=\"margin: 16px 0\"] {\n            margin: 0 !important;\n        }\n        table,\n        td {\n            mso-table-lspace: 0pt !important;\n            mso-table-rspace: 0pt !important;\n        }\n        table {\n            background: #FFFFFF;\n            border-spacing: 0 !important;\n            border-collapse: collapse !important;\n            table-layout: fixed !important;\n            Margin: 0 auto !important;\n        }\n        table table table {\n            table-layout: auto;\n        }\n        img {\n            -ms-interpolation-mode: bicubic;\n        }\n        .mobile-link--footer a,\n        a[x-apple-data-detectors] {\n            color: inherit !important;\n            text-decoration: underline !important;\n        }\n    </style>\n    <style media=\"screen\" type=\"text/css\">\n        body {\n            background: #E3E3E3;\n        }\n        .aes-footer-content {\n            table-layout: fixed;\n            width: 640px;\n            background: #F2F2F2 !important;\n        }\n        .tableContainer {\n            table-layout: fixed;\n            background: #FFFFFF;\n            width: 640px;\n            font-family: 'Segoe UI', Arial, Verdana, Helvetica, sans-serif;\n        }\n        .logoContainer { padding: 24px; }\n        .heroContainer { padding: 0px 24px; }\n        .heroContainer img { width: 640px; max-width: 640px; }\n        .headingContainer { padding: 24px; font-size: 38px; line-height: 42px; color: #464646; mso-height-rule: exactly; font-family: 'Segoe UI Light', Arial, Verdana, Helvetica, sans-serif; }\n        .bodyContainer { padding: 10px 24px 10px; font-size: 15px; line-height: 20px; color: #464646; mso-height-rule: exactly; }\n        .ctaContainer { padding: 0px 0px 48px; mso-height-rule: exactly; text-align: center; }\n        .signaturContainer { padding: 0px 24px 24px; font-size: 15px; line-height: 20px; color: #464646; mso-height-rule: exactly; }\n        .property_title { font-size: 12px; color: #767676; }\n        .property_value { font-weight: bold; }\n        .tracking_id { font-size: 24px; }\n        .communication { font-size: 18px; }\n    </style>\n    <style media=\"screen and (max-width: 600px)\" type=\"text/css\">\n        @media screen and (max-width: 600px) {\n            .tableContainer { width: 320px !important; }\n            .logoContainer { width: 320px !important; }\n            .heroContainer img { width: 320px !important; max-width: 320px !important; }\n        }\n    </style>\n</head>\n\n<body>\n    <p></p>\n    <div>\n        <table class=\"tableContainer\" align=\"center\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin: auto;\">\n            <tbody>\n                <tr>\n                    <td class=\"logoContainer\" colspan=\"2\"><img src=\"https://azureservicemail-logo-bmgyckasdhepaxfy.b02.azurefd.net/logos/LogoAzureGrey.png\" width=\"155\" height=\"22\" alt=\"Microsoft\" border=\"0\" align=\"left\"></td>\n                </tr>\n                <tr>\n                    <td class=\"headingContainer\" colspan=\"2\">@{agentParameters('Title')}</td>\n                </tr>\n                <tr>\n                    <td class=\"bodyContainer\" colspan=\"2\">The activity log alert <b>@{agentParameters('AlertRule')}</b> was triggered by a health advisory for the Azure subscription <b>@{agentParameters('Subscription')}</b>.</td>\n                </tr>\n                <tr>\n                    <td class=\"headingContainer\" colspan=\"2\">\n                        <table border=\"0\" cellspacing=\"0\" cellpadding=\"0\">\n                            <tbody>\n                                <tr>\n                                    <td bgcolor=\"#0072c6\" style=\"padding: 12px 18px 12px 18px;\"><a href=\"https://portal.azure.com/#blade/Microsoft_Azure_Health/AzureHealthBrowseBlade\" target=\"_blank\" style=\"font-size: 16px; font-family: 'Segoe UI', Arial, Verdana, Helvetica, sans-serif; font-weight: normal; color: #ffffff; text-decoration: none; display: inline-block;\">View in Azure Service Health &gt;</a></td>\n                                </tr>\n                            </tbody>\n                        </table>\n                    </td>\n                </tr>\n                <tr>\n                    <td class=\"bodyContainer\" colspan=\"2\" style=\"border-top: solid 1px #dddddd;\"></td>\n                </tr>\n                <tr>\n                    <td class=\"bodyContainer\" colspan=\"1\"><span class=\"property_title\">TRACKING ID: </span><br><span class=\"tracking_id\">@{agentParameters('TrackingID')}</span></td>\n                    <td class=\"bodyContainer\" colspan=\"1\" align=\"right\"><span class=\"property_title\">TYPE:</span><br><span class=\"property_value\">@{agentParameters('IncidentType')}</span></td>\n                </tr>\n                <tr>\n                    <td class=\"bodyContainer\" colspan=\"2\"><span class=\"property_title\">STATUS: </span><br><span class=\"property_value\">@{agentParameters('status')}</span></td>\n                </tr>\n                <tr>\n                    <td class=\"bodyContainer\" colspan=\"2\"><span class=\"property_title\">COMMUNICATION: </span><br><span class=\"communication\">@{agentParameters('Communication')}</span></td>\n                </tr>\n                <tr>\n                    <td class=\"bodyContainer\" colspan=\"2\" style=\"padding-bottom: 24px;\">\n                        <p class=\"property_title\">IMPACTED SERVICE(S) AND REGION(S)</p>\n                        <table style=\"float:left;border:1px solid black;\">\n                            <tbody>\n                                <tr>\n                                    <td align='center' style='padding: 5px 10px; border-right:1px solid black; border-bottom:1px solid black'>Service Name</td>\n                                    <td align=\"center\" style=\"padding: 5px 10px; border-bottom:1px solid black\">Region</td>\n                                </tr>\n                                @{agentParameters('Services name')}\n                            </tbody>\n                        </table>\n                    </td>\n                </tr>\n            </tbody>\n        </table>\n        <table class=\"aes-footer-content\" align=\"center\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin: auto;\">\n            <tbody>\n                <tr>\n                    <td style=\"padding: 24px;\"><a href=\"https://www.facebook.com/microsoftazure\"><img width=\"17\" height=\"16\" align=\"left\" src=\"https://azureservicemail-logo-bmgyckasdhepaxfy.b02.azurefd.net/logos/facebook-grey.png\" alt=\"Facebook\" title=\"Facebook\"></a><a href=\"https://twitter.com/azure\"><img width=\"26\" height=\"16\" align=\"left\" src=\"https://azureservicemail-logo-bmgyckasdhepaxfy.b02.azurefd.net/logos/Logo-X.png\" alt=\"Twitter\" title=\"Twitter\"></a><a href=\"https://www.youtube.com/@MicrosoftAzure\"><img width=\"26\" height=\"16\" align=\"left\" src=\"https://azureservicemail-logo-bmgyckasdhepaxfy.b02.azurefd.net/logos/youtube-grey.png\" alt=\"YouTube\" title=\"YouTube\"></a><a href=\"https://www.linkedin.com/showcase/16188386/\"><img width=\"26\" height=\"16\" align=\"left\" src=\"https://azureservicemail-logo-bmgyckasdhepaxfy.b02.azurefd.net/logos/linkedin-grey.png\" alt=\"LinkedIn\" title=\"LinkedIn\"></a></td>\n                </tr>\n                <tr>\n                    <td style=\"padding: 0px 24px 24px 24px;\">\n                        <div style=\"color: #5E5E5E;line-height: 12px;font-size: 10px;Margin-bottom: 6px;\"><a href=\"https://go.microsoft.com/fwlink/?LinkId=521839\" title=\"Privacy Statement\" style=\"color: #5E5E5E;\">Privacy Statement</a></div>\n                        <div style=\"color:#5E5E5E;line-height: 12px;font-size: 10px;\">Microsoft Corporation,<span style=\"display: inline-block;word-break: keep-all\">One Microsoft Way, Redmond, WA 98052</span></div>\n                    </td>\n                </tr>\n                <tr>\n                    <td style=\"padding: 0px 24px 24px 24px;\"><img width=\"103\" height=\"22\" align=\"left\" src=\"https://azureservicemail-logo-bmgyckasdhepaxfy.b02.azurefd.net/logos/LogoMicrosoftGrey.png\" alt=\"Microsoft\" title=\"Microsoft\"></td>\n                </tr>\n            </tbody>\n        </table>\n    </div>\n</body>\n</html>"
+                    },
+                    "Send_an_email_(V2)_-_Alert": {
+                      "runAfter": {
+                        "Email_Template": [ "Succeeded" ]
+                      },
+                      "type": "ApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connection": {
+                            "name": "@parameters('$connections')['office365']['connectionId']"
+                          }
+                        },
+                        "method": "post",
+                        "body": {
+                          "To": "@agentParameters('ToAddress')",
+                          "Subject": "@agentParameters('Title')",
+                          "Body": "<p class=\"editor-paragraph\">@{outputs('Email_Template')}</p>",
+                          "Importance": "Normal"
+                        },
+                        "path": "/v2/Mail"
+                      }
+                    }
+                  }
+                },
+                "Send_Failure_Notification_Tool": {
+                  "description": "Use this tool whenever there is any failure in the overall the execution.",
+                  "agentParameterSchema": {
+                    "type": "object",
+                    "properties": {
+                      "ExceptionMessage": {
+                        "type": "string",
+                        "description": "Any message that needs to be passed to the failure notification tool or any exception that happened during the execution"
+                      }
+                    },
+                    "required": [ "ExceptionMessage" ]
+                  },
+                  "actions": {
+                    "Send_an_email_(V2)_-_Failure_Notification": {
+                      "type": "ApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connection": {
+                            "name": "@parameters('$connections')['office365']['connectionId']"
+                          }
+                        },
+                        "method": "post",
+                        "body": {
+                          "To": "CloudAdmins@contoso.com",
+                          "Subject": "Service Health Alert notification routing failure",
+                          "Body": "<p class=\"editor-paragraph\">There was an issue with the logic app run to route the service health alert notification.</p><br><p class=\"editor-paragraph\">Please check the runID: @{workflow().run.name} for more information.</p><br><p class=\"editor-paragraph\">@{agentParameters('ExceptionMessage')}</p>",
+                          "Importance": "Normal"
+                        },
+                        "path": "/v2/Mail"
+                      }
+                    }
+                  }
+                },
+                "Service_Owners_Tools": {
+                  "description": "Fetch the list of  Service owner  from the parameters",
+                  "actions": {
+                    "Get_blob_content_(V2)": {
+                      "type": "ApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connection": {
+                            "name": "@parameters('$connections')['azureblob']['connectionId']"
+                          }
+                        },
+                        "method": "get",
+                        "path": "/v2/datasets/@{encodeURIComponent(encodeURIComponent('AccountNameFromSettings'))}/files/@{encodeURIComponent(encodeURIComponent(parameters('serviceOwnersBlobFileId')))}/content",
+                        "queries": {
+                          "inferContentType": true
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": "Agent",
+              "inputs": {
+                "parameters": {
+                  "messages": [
+                    {
+                      "role": "system",
+                      "content": "You are an AI autonomous agent who will receive the service health alerts from the Azure.\nFirst, you will read the input received & validate if it is an Azure service alert or not.\nIn case it is not send failure notification with message \"Not valid Azure service alert\" & stop further processing.\nAlso, while processing if there is any issue like not able to read inputs, no service owner found etc then send the failure notification."
+                    },
+                    {
+                      "role": "user",
+                      "content": "If it the received input is a valid Azure alert then extract the service type from the input which the alert was triggered."
+                    },
+                    {
+                      "role": "user",
+                      "content": "Once the impacted service type is identified, get the owner mail address & send the email to the owner. Please note in case no owner mail is found use the default one."
+                    }
+                  ],
+                  "agentModelType": "AzureOpenAI",
+                  "agentModelSettings": {
+                    "agentChatCompletionSettings": {
+                      "reasoningEffort": "medium"
+                    }
+                  },
+                  "modelId": "gpt-4o"
+                }
+              }
+            },
+            "Send_an_email_(V2)_-_Failure": {
+              "runAfter": {
+                "Service_Alert_Routing_Agent": [ "TimedOut", "Skipped", "Failed" ]
+              },
+              "type": "ApiConnection",
+              "inputs": {
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['office365']['connectionId']"
+                  }
+                },
+                "method": "post",
+                "body": {
+                  "To": "CloudAdmins@contoso.com",
+                  "Subject": "Service Health Alert notification routing failure",
+                  "Body": "<p class=\"editor-paragraph\">There was an issue while sending the Service Health alert notification.</p><br><p class=\"editor-paragraph\">Please check the runID: @{workflow().run.name}</p>",
+                  "Importance": "Normal"
+                },
+                "path": "/v2/Mail"
+              }
+            }
+          },
+          "outputs": {},
+          "parameters": {
+            "$connections": {
+              "type": "Object",
+              "defaultValue": {}
+            },
+            "serviceOwnersBlobFileId": {
+              "type": "string",
+              "defaultValue": ""
+            }
+          }
+        },
+        "parameters": {
+          "$connections": {
+            "value": {
+              "office365": {
+                "id": "[concat(subscription().id, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/office365')]",
+                "connectionId": "[variables('office365ConnectionId')]",
+                "connectionName": "[parameters('office365ConnectionName')]",
+                "connectionProperties": {}
+              },
+              "azureblob": {
+                "id": "[concat(subscription().id, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/azureblob')]",
+                "connectionId": "[variables('azureBlobConnectionId')]",
+                "connectionName": "[parameters('azureBlobConnectionName')]",
+                "connectionProperties": {}
+              }
+            }
+          },
+          "serviceOwnersBlobFileId": {
+            "value": "[variables('serviceOwnersBlobFileId')]"
+          }
+        }
+      }
+    },
+    {
+      "comments": "Action Group that calls the Logic App request trigger via logicAppReceivers.",
+      "type": "Microsoft.Insights/actionGroups",
+      "apiVersion": "2023-01-01",
+      "name": "[parameters('actionGroupName')]",
+      "location": "Global",
+      "dependsOn": [
+        "[resourceId('Microsoft.Logic/workflows', parameters('logicAppName'))]"
+      ],
+      "properties": {
+        "groupShortName": "[parameters('actionGroupShortName')]",
+        "enabled": true,
+        "logicAppReceivers": [
+          {
+            "name": "ServiceHealthLogicAppWithAI",
+            "resourceId": "[resourceId('Microsoft.Logic/workflows', parameters('logicAppName'))]",
+            "callbackUrl": "[listCallbackUrl(variables('triggerResourceId'), '2019-05-01').value]",
+            "useCommonAlertSchema": true
+          }
+        ]
+      }
+    },
+    {
+      "comments": "Service Health Activity Log Alert scoped to the subscription, wired to the Action Group.",
+      "type": "Microsoft.Insights/activityLogAlerts",
+      "apiVersion": "2020-10-01",
+      "name": "[parameters('alertName')]",
+      "location": "Global",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/actionGroups', parameters('actionGroupName'))]"
+      ],
+      "properties": {
+        "enabled": true,
+        "description": "[parameters('alertDescription')]",
+        "scopes": [
+          "[subscription().id]"
+        ],
+        "condition": {
+          "allOf": [
+            {
+              "field": "category",
+              "equals": "ServiceHealth"
+            }
+          ]
+        },
+        "actions": {
+          "actionGroups": [
+            {
+              "actionGroupId": "[resourceId('Microsoft.Insights/actionGroups', parameters('actionGroupName'))]"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "logicAppResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Logic/workflows', parameters('logicAppName'))]"
+    },
+    "logicAppTriggerUrl": {
+      "type": "string",
+      "value": "[listCallbackUrl(variables('triggerResourceId'), '2019-05-01').value]"
+    },
+    "actionGroupResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Insights/actionGroups', parameters('actionGroupName'))]"
+    },
+    "activityLogAlertResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Insights/activityLogAlerts', parameters('alertName'))]"
+    }
+  }
+}
