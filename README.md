@@ -125,7 +125,8 @@ A browser window will open. Sign in with your Azure account.
     -ResourceGroupName "rg-service-health" `
     -Location          "eastus" `
     -StorageAccountName "<storage-account-name>" `
-    -StorageAccountKey  "<storage-account-key>"
+    -StorageAccountKey  "<storage-account-key>" `
+    -CloudAdminEmail    "cloud-admins@contoso.com"
 ```
 
 > **Where do I find my Subscription ID?**
@@ -137,21 +138,26 @@ The script does 4 things automatically:
 3. Deploys all 5 resources.
 4. Prints a summary with all the resource IDs when done.
 
-#### Extra options (all optional)
+#### Extra options
 
-| Option | Default value | What it changes |
-|---|---|---|
-| `-ServiceOwnersBlobPath` | `/demo/ServicesOwners.csv` | Where the CSV lives in your storage account |
-| `-LogicAppName` | `la-service-health-handler-AIAgent` | The name of the Logic App |
-| `-ActionGroupName` | `ag-service-health` | The name of the Action Group |
-| `-AlertName` | `alert-service-health` | The name of the Activity Log Alert |
-| `-DeploymentName` | `ServiceHealthAlert-<timestamp>` | The name of this deployment run |
+| Option | Required? | Default value | What it changes |
+|---|---|---|---|
+| `-CloudAdminEmail` | **Yes** | *(none)* | Email or distribution list for failure notifications |
+| `-ServiceOwnersBlobPath` | No | `/demo/ServicesOwners.csv` | Where the CSV lives in your storage account |
+| `-LogicAppName` | No | `la-service-health-handler-AIAgent` | The name of the Logic App |
+| `-ActionGroupName` | No | `ag-service-health` | The name of the Action Group |
+| `-AlertName` | No | `alert-service-health` | The name of the Activity Log Alert |
+| `-DeploymentName` | No | `ServiceHealthAlert-<timestamp>` | The name of this deployment run |
 
 > **Don't want to put the storage key in the command?** Leave `-StorageAccountKey` out entirely. The storage connection will be created but you'll need to manually authorize it in the Azure portal afterwards (see below).
 
-### Step 4: Authorize the Office 365 email connection
+### Step 4: Authorize the API connections
 
-After deployment, Azure has created the connection to Office 365 but needs you to sign in to it:
+Two API connections need to be authorized after deployment. Both steps are done in the Azure portal under **API connections**.
+
+#### Office 365 (required — always)
+
+Azure creates the connection but needs you to sign in before it can send emails:
 
 1. Open the [Azure portal](https://portal.azure.com).
 2. Search for **API connections**.
@@ -160,7 +166,18 @@ After deployment, Azure has created the connection to Office 365 but needs you t
 5. Click **Authorize** and sign in with the account that should send emails.
 6. Click **Save**.
 
-This only needs to be done once.
+#### Azure Blob Storage (required only if you skipped `-StorageAccountKey`)
+
+If you left `-StorageAccountKey` out during deployment, the Blob connection was created but has no credentials. You must provide them before the Logic App can read the service owners CSV:
+
+1. In **API connections**, click on **azureblob**.
+2. Click **Edit API connection**.
+3. Enter your **Storage Account Name** and **Access Key**.
+4. Click **Save**.
+
+> **Tip:** You can find the access key in the Azure portal under your storage account → **Security + networking** → **Access keys**.
+
+Both of these steps only need to be done once.
 
 ---
 
@@ -216,7 +233,13 @@ The agent is flexible — it will follow whatever instructions you give it, as l
 
 ### Change who gets the fallback "something went wrong" email
 
-Open `ServiceHealthAlert.json` and search for `CloudAdmins@contoso.com`. Replace it with your real admin email or distribution list. There are **two places** to update — one inside `Send_Failure_Notification_Tool` and one in the top-level failure action.
+This is now a deployment parameter — no need to edit the ARM template. Just pass the address when you deploy:
+
+```powershell
+.\deploy.ps1 ... -CloudAdminEmail "your-team@contoso.com"
+```
+
+The value is stored as the `cloudAdminEmail` ARM parameter and wired into both failure email actions automatically.
 
 ### Switch to a different AI model
 

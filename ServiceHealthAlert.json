@@ -78,6 +78,12 @@
       "metadata": {
         "description": "Relative path of the service owners CSV file in the storage account, e.g. /containername/folder1/ServiceOwners.csv"
       }
+    },
+    "cloudAdminEmail": {
+      "type": "string",
+      "metadata": {
+        "description": "Email address (or distribution list) that receives failure notifications when alert routing fails or no service owner is found."
+      }
     }
   },
   "variables": {
@@ -262,7 +268,7 @@
                         },
                         "method": "post",
                         "body": {
-                          "To": "CloudAdmins@contoso.com",
+                          "To": "@parameters('cloudAdminEmail')",
                           "Subject": "Service Health Alert notification routing failure",
                           "Body": "<p class=\"editor-paragraph\">There was an issue with the logic app run to route the service health alert notification.</p><br><p class=\"editor-paragraph\">Please check the runID: @{workflow().run.name} for more information.</p><br><p class=\"editor-paragraph\">@{agentParameters('ExceptionMessage')}</p>",
                           "Importance": "Normal"
@@ -333,7 +339,7 @@
                 },
                 "method": "post",
                 "body": {
-                  "To": "CloudAdmins@contoso.com",
+                  "To": "@parameters('cloudAdminEmail')",
                   "Subject": "Service Health Alert notification routing failure",
                   "Body": "<p class=\"editor-paragraph\">There was an issue while sending the Service Health alert notification.</p><br><p class=\"editor-paragraph\">Please check the runID: @{workflow().run.name}</p>",
                   "Importance": "Normal"
@@ -349,6 +355,10 @@
               "defaultValue": {}
             },
             "serviceOwnersBlobFileId": {
+              "type": "string",
+              "defaultValue": ""
+            },
+            "cloudAdminEmail": {
               "type": "string",
               "defaultValue": ""
             }
@@ -373,6 +383,9 @@
           },
           "serviceOwnersBlobFileId": {
             "value": "[variables('serviceOwnersBlobFileId')]"
+          },
+          "cloudAdminEmail": {
+            "value": "[parameters('cloudAdminEmail')]"
           }
         }
       }

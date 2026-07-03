@@ -27,6 +27,11 @@
     Access key for the storage account. If omitted you must authorise the
     azureblob API connection manually in the Azure portal after deployment.
 
+.PARAMETER CloudAdminEmail
+    Email address (or distribution list) that receives failure notifications
+    when alert routing fails or no service owner is found.
+    e.g. "cloud-admins@contoso.com"
+
 .PARAMETER ServiceOwnersBlobPath
     Relative path of the service owners CSV inside the storage account,
     e.g. "/demo/ServicesOwners.csv" (default).
@@ -49,7 +54,8 @@
         -ResourceGroupName "rg-service-health" `
         -Location "eastus" `
         -StorageAccountName "mystorageaccount" `
-        -StorageAccountKey "base64key=="
+        -StorageAccountKey "base64key==" `
+        -CloudAdminEmail "cloud-admins@contoso.com"
 #>
 
 [CmdletBinding()]
@@ -68,6 +74,9 @@ param (
 
     [Parameter(Mandatory = $false)]
     [string] $StorageAccountKey = "",
+
+    [Parameter(Mandatory = $true)]
+    [string] $CloudAdminEmail,
 
     [Parameter(Mandatory = $false)]
     [string] $ServiceOwnersBlobPath = "/demo/ServicesOwners.csv",
@@ -130,7 +139,8 @@ $validateArgs = @(
         "actionGroupName=$ActionGroupName",
         "alertName=$AlertName",
         "azureBlobStorageAccountName=$StorageAccountName",
-        "serviceOwnersBlobPath=$ServiceOwnersBlobPath"
+        "serviceOwnersBlobPath=$ServiceOwnersBlobPath",
+        "cloudAdminEmail=$CloudAdminEmail"
 )
 
 if ($StorageAccountKey -ne "") {
@@ -157,7 +167,8 @@ $deployArgs = @(
         "actionGroupName=$ActionGroupName",
         "alertName=$AlertName",
         "azureBlobStorageAccountName=$StorageAccountName",
-        "serviceOwnersBlobPath=$ServiceOwnersBlobPath"
+        "serviceOwnersBlobPath=$ServiceOwnersBlobPath",
+        "cloudAdminEmail=$CloudAdminEmail"
 )
 
 if ($StorageAccountKey -ne "") {
